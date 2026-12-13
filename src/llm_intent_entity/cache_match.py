@@ -1,38 +1,32 @@
-"""Match cached LLM responses to the items a dataset still needs.
-
-Cache files accumulate entries from earlier datasets. Reconstructing a hit
-must not scan the whole evaluation list once per cached row.
-"""
+"""Match cached LLM responses to the rows in the current dataset."""
 
 from __future__ import annotations
 
+import json
+from collections import defaultdict
 from typing import Any
 
 
-def evaluation_cache_key(item: dict[str, Any]) -> tuple[Any, Any, Any]:
-    return (item["hypothesis"], item["ground_truth"], item.get("context", ""))
+def evaluation_cache_key(item: dict[str, Any]) -> tuple[str, str, str]:
+    # Context comes from CSV or JSONL. Serialize it consistently so nested
+    # objects can be looked up regardless of their key order.
+    context = json.dumps(item.get("context", ""), sort_keys=True)
+    return (item["hypothesis"], item["ground_truth"], context)
 
 
 def responses_needed_from_cache(
-    cached_responses_map: dict[tuple[Any, Any, Any], dict[str, Any]],
+    cached_responses_map: dict[tuple[str, str, str], dict[str, Any]],
     evaluation_items: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Return cached rows whose key is one of `evaluation_items`.
-
-    Order follows the cache map, which is the order the cache file was read.
-    """
-    needed = set()
-    # A non-hashable `context` (a list or dict) cannot go in the set; those
-    # keys fall back to an equality scan.
-    unhashable = []
+    """Reuse each cache hit for every matching row, in cache-file order."""
+    needed = defaultdict(list)
     for item in evaluation_items:
-        key = evaluation_cache_key(item)
-        try:
-            needed.add(key)
-        except TypeError:
-            unhashable.append(key)
-    return [
-        item
-        for cache_key, item in cached_responses_map.items()
-        if cache_key in needed or cache_key in unhashable
-    ]
+        needed[evaluation_cache_key(item)].append(item)
+
+    hits = []
+    for key, cached in cached_responses_map.items():
+        for item in needed.get(key, ()):
+            # Cache entries can come from a differently ordered dataset.
+            response = {**cached.get("response", {}), "index": item["index"]}
+            hits.append({**cached, "key": item, "response": response})
+    return hits

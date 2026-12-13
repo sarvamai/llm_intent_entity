@@ -102,8 +102,7 @@ def query_llm_for_intent_entity_evaluation(
                     cached_item = json.loads(line)
                     key = cached_item.get("key", {})
                     if key and "index" in key:
-                        cache_key = (key["hypothesis"], key["ground_truth"], key.get("context", ""))
-                        cached_responses_map[cache_key] = cached_item
+                        cached_responses_map[evaluation_cache_key(key)] = cached_item
                 except (json.JSONDecodeError, KeyError) as e:
                     logger.warning(f"Skipping malformed cache line in {cache_file}: '{line.strip()}'. Error: {e}")
 

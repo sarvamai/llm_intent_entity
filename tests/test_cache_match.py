@@ -7,41 +7,52 @@ _spec = importlib.util.spec_from_file_location(
 )
 _cache_match = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_cache_match)
+evaluation_cache_key = _cache_match.evaluation_cache_key
 responses_needed_from_cache = _cache_match.responses_needed_from_cache
 
 
-def test_cache_hits_skip_entries_the_dataset_does_not_need():
-    cached = {
-        ("a", "b", ""): {"key": {"index": 1}},
-        ("unused", "x", ""): {"key": {"index": 9}},
-        ("c", "d", "ctx"): {"key": {"index": 2}},
+def item(index, context=""):
+    return {"index": index, "hypothesis": "h", "ground_truth": "g", "context": context}
+
+
+def cache(*items):
+    return {
+        evaluation_cache_key(key): {
+            "key": key,
+            "response": {"index": key["index"], "intent_score": score},
+        }
+        for key, score in items
     }
-    items = [
-        {"hypothesis": "c", "ground_truth": "d", "context": "ctx"},
-        {"hypothesis": "a", "ground_truth": "b"},
+
+
+def test_reordered_and_duplicate_rows_reuse_scores_at_their_current_indexes():
+    cached = cache((item(0, "a"), 3), (item(1, "unused"), 7), (item(2, "b"), 9))
+    items = [item(0, "b"), item(1, "a"), item(2, "b")]
+
+    hits = responses_needed_from_cache(cached, items)
+
+    # Hits keep cache-file order and fan out to all matching dataset rows.
+    assert [hit["key"] for hit in hits] == [items[1], items[0], items[2]]
+    assert [hit["response"] for hit in hits] == [
+        {"index": 1, "intent_score": 3},
+        {"index": 0, "intent_score": 9},
+        {"index": 2, "intent_score": 9},
     ]
-
-    got = responses_needed_from_cache(cached, items)
-
-    assert [row["key"]["index"] for row in got] == [1, 2]
+    assert cached[evaluation_cache_key(items[1])]["response"]["index"] == 0
 
 
 def test_missing_context_matches_an_empty_cache_context():
-    cached = {("h", "g", ""): {"key": {"index": 4}}}
-    items = [{"hypothesis": "h", "ground_truth": "g"}]
+    target = item(4)
+    del target["context"]
 
-    got = responses_needed_from_cache(cached, items)
-
-    assert [row["key"]["index"] for row in got] == [4]
+    assert responses_needed_from_cache(cache((item(9), 3)), [target])[0]["key"] == target
 
 
-def test_non_hashable_context_does_not_break_matching():
-    cached = {("h", "g", ""): {"key": {"index": 4}}}
-    items = [
-        {"hypothesis": "x", "ground_truth": "y", "context": ["turn 1", "turn 2"]},
-        {"hypothesis": "h", "ground_truth": "g"},
-    ]
+def test_structured_context_matches_without_colliding_with_plain_text():
+    cached = cache((item(4, {"a": ["turn 1", "turn 2"], "b": True}), 5))
+    target = item(0, {"b": True, "a": ["turn 1", "turn 2"]})
+    other = item(1, '{"a": ["turn 1", "turn 2"], "b": true}')
 
-    got = responses_needed_from_cache(cached, items)
+    hits = responses_needed_from_cache(cached, [target, other])
 
-    assert [row["key"]["index"] for row in got] == [4]
+    assert [hit["key"] for hit in hits] == [target]
