@@ -46,10 +46,12 @@ def load_and_validate_dataset(
     if not path_obj.exists():
         raise FileNotFoundError(f"{dataset_path} does not exist")
 
+    # Numeric inference loses leading zeros before normalization sees the text.
+    text_columns = {column: str for column in required_cols}
     if path_obj.suffix.lower() == ".csv":
-        df = pd.read_csv(path_obj)
+        df = pd.read_csv(path_obj, dtype=text_columns)
     elif path_obj.suffix.lower() in {".jsonl", ".json"}:
-        df = pd.read_json(path_obj, lines=True)
+        df = pd.read_json(path_obj, lines=True, dtype=text_columns)
     else:
         raise ValueError("Unsupported dataset format. Only CSV or JSONL accepted.")
 
