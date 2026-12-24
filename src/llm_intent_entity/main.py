@@ -46,10 +46,13 @@ def load_and_validate_dataset(
     if not path_obj.exists():
         raise FileNotFoundError(f"{dataset_path} does not exist")
 
+    # Read every column as text: with inferred dtypes, a transcript of digits is
+    # parsed as a number and loses leading zeros ("00123" -> 123), which erases a
+    # real difference before the evaluator ever compares it.
     if path_obj.suffix.lower() == ".csv":
-        df = pd.read_csv(path_obj)
+        df = pd.read_csv(path_obj, dtype=str)
     elif path_obj.suffix.lower() in {".jsonl", ".json"}:
-        df = pd.read_json(path_obj, lines=True)
+        df = pd.read_json(path_obj, lines=True, dtype=str)
     else:
         raise ValueError("Unsupported dataset format. Only CSV or JSONL accepted.")
 
